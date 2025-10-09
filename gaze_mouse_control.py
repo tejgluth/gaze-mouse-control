@@ -2,6 +2,7 @@ import cv2
 import time
 import numpy as np
 import mediapipe as mp
+from sklearn.svm import SVR
 
 cap = cv2.VideoCapture(0)
 cap.set(cv2.CAP_PROP_FPS, 60)
@@ -61,6 +62,84 @@ def draw_iris_centers(frame_bgr, face_mesh):
 
     return True, tuple(l_center), tuple(r_center)
 
+def build_gaze_vector(left_xy, right_xy, frame_size):
+    #convert (x, y) in camera pixels to a gaze vector
+    w, h = frame_size
+    Lx, Ly = left_xy[0] / w, left_xy[1] / h
+    Rx, Ry = right_xy[0] / w, right_xy[1] / h
+    return np.array([Lx, Ly, Rx, Ry], dtype=np.float32)
+
+CAL_GRID = [(0.1,0.1),(0.5,0.1),(0.9,0.1),
+            (0.1,0.5),(0.5,0.5),(0.9,0.5),
+            (0.1,0.9),(0.5,0.9),(0.9,0.9)]
+
+def calibrate(cap, face_mesh, screen_w, screen_h, min_sec=0.30, sample_sec = 0.60, min_conf_frames = 8):
+    cv2.namedWindow("Calibration!", cv2.WINDOW_NORMAL)
+    cv2.setWindowProperty("Calibration!", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+
+    vectors = []     #list of averaged gaze vectors for each calibration point
+    targets = []     #list of corresponding screen coordinates per calibration point
+
+    for (nx, ny) in CAL_GRID:  #(nx, ny) are the normalized coordinates
+        pixelX = int(nx*screen_w)
+        pixelY = int(ny*screen_h)
+        deltaTime = time.time()
+        while time.time() - deltaTime < min_sec:
+            _ = cap.read() #doesnt do anything with the frame, just reads it to keep camera active and prevent lag, called pumping the camera
+            canvas = np.zeros((screen_w, screen_h, 3), dtype=np.uint8)
+            cv2.circle(canvas, (pixelX, pixelY), 16, (255, 255, 255), -1)
+            cv2.circle(canvas, (pixelX, pixelY), 16, (0, 0, 0), 2)
+            cv2.imshow("Calibration!", canvas)
+            if cv2.waitKey(1) & 0xFF == 27: #ESC key press aborts calibration
+                cv2.destroyWindow("Calibration")
+                raise SystemExit #aborts calibration
+        
+        samples = []
+        deltaTime = time.time()
+        while time.time() - deltaTime < sample_sec:
+            isOk, frame = cap.read()
+            if not isOk:
+                continue
+
+            canvas = np.zeros((screen_w, screen_h, 3), dtype=np.uint8)
+            cv2.circle(canvas, (pixelX, pixelY), 16, (255, 255, 255), -1)
+            cv2.circle(canvas, (pixelX, pixelY), 16, (0, 0, 0), 2)
+            cv2.imshow("Calibration!", canvas)
+            cv2.waitKey(1)
+
+            iris_ok, left_xy, right_xy = draw_iris_centers(frame, face_mesh)
+            if not iris_ok:
+                continue
+            
+            gaze_vector = build_gaze_vector(left_xy, right_xy, (frame.shape[1], frame.shape[0]))
+            samples.append(gaze_vector) #build gaze vector and add them to samples
+
+            if len(samples) < min_conf_frames:   #require the minimum sample amount, if under the minimum sample count, then the point is skipped
+                print("Only {}".format(len(samples)))
+                continue
+        
+        arr = np.stack(samples, axis=0)
+        f_avg = arr.mean(axis = 0)
+        
+        vectors.append(f_avg)
+        targets.append([pixelX, pixelY])
+
+    cv2.destroyWindow("Calibration!")
+
+    X = np.array(vectors, dtype=np.float32)
+    Y = np.array(targets, dtype=np.float32)
+   
+    svr_x = SVR(kernel='rbf', C=150, gamma='scale', epsilon=0.8) #fit curved line, C represents regularization strength so isnce its high it fits the data closer
+    svr_y = SVR(kernel='rbf', C=150, gamma='scale', epsilon=0.8) #gamma controls each data point's infleunce on the line, and scale automatically picks its value. And epsilon defines the width of the zone around the regression line, allowing small jitter in the eye gaze.
+    svr_x.fit(X, Y[:, 0]) 
+    svr_y.fit(X, Y[:, 1])
+    #maps matrix of gaze vectors X to target matrix x and y values
+
+    print("Calibration finished!")
+    return svr_x, svr_y
+
+SCREEN_W, SCREEN_H = 1440, 900   #display resolution
+svr_x, svr_y = calibrate(cap, face_mesh, SCREEN_W, SCREEN_H)
 
 while True:
     ret, frame = cap.read()
@@ -79,7 +158,12 @@ while True:
         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,255,255), 2)
 
     iris_worked, lc, rc = draw_iris_centers(frame, face_mesh)
-    status = "Iris OK" if iris_worked else "No face/iris"
+    if iris_worked:
+        f = build_gaze_vector(lc, rc, (frame.shape[1], frame.shape[0]))  # (w,h) of camera frame
+        pred_x = float(svr_x.predict(f.reshape(1, -1))[0])
+        pred_y = float(svr_y.predict(f.reshape(1, -1))[0])
+        cv2.putText(frame, "Gaze Map Prediction: ({:.0f},{:.0f})".format(pred_x, pred_y), (10, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,0), 2)
+
 
     # Display the frame in a window with the FPS
     cv2.imshow("Preview", frame)
