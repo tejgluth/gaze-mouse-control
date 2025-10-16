@@ -7,8 +7,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 import pyautogui as auto
 
-auto.FAILSAFE = True   # moving mouse to top-left aborts (safety, I think it's the default setting but just in case)
-auto.PAUSE = 0         # no added delay on each call
+auto.FAILSAFE = True  # moving mouse to top-left aborts (safety, I think it's the default setting but just in case)
+auto.PAUSE = 0  # no added delay on each call
 
 cap = cv2.VideoCapture(0)
 cap.set(cv2.CAP_PROP_FPS, 60)
@@ -30,17 +30,19 @@ fps = 0.0
 
 def draw_iris_centers(frame_bgr, face_mesh):
     frame_h, frame_w = frame_bgr.shape[:2]
+
     #convert to rbg
     (b, g, r) = cv2.split(frame_bgr)
     frame_rgb = cv2.merge([r, g, b])
     result = face_mesh.process(frame_rgb)
+
     #stop early if no face is found
     if not result.multi_face_landmarks:
         return False, None, None
-    
+
     #get landmarks for only first face
     lm = result.multi_face_landmarks[0].landmark
-    
+
     #select landmark indices for left and right irises
     r_index = [468, 469, 470, 471, 472]
     l_index = [473, 474, 475, 476, 477]
@@ -50,58 +52,65 @@ def draw_iris_centers(frame_bgr, face_mesh):
     for i in r_index:
         r_points.append([lm[i].x * frame_w, lm[i].y * frame_h])
     r_points = np.array(r_points, dtype=np.float32)
+    
     #float32 is opencv standard
     l_points = []
     for i in l_index:
         l_points.append([lm[i].x * frame_w, lm[i].y * frame_h])
     l_points = np.array(l_points, dtype=np.float32)
 
-
     if np.any(np.isnan(r_points)) or np.any(np.isnan(l_points)):
         return False, None, None
-    
+        #this happens when the phone camera is used so I have to return false and retry with the computer camera
+
     #approximates left and right pupil centers
     r_center = r_points.mean(axis=0)
     l_center = l_points.mean(axis=0)
 
     #draw two circles to show the iris centers
-    cv2.circle(frame_bgr, (int(l_center[0]), int(l_center[1])), 5, (0,255,0), -1)
-    cv2.circle(frame_bgr, (int(r_center[0]), int(r_center[1])), 5, (0,255,0), -1)
+    cv2.circle(frame_bgr, (int(l_center[0]), int(l_center[1])), 5, (0, 255, 0), -1)
+    cv2.circle(frame_bgr, (int(r_center[0]), int(r_center[1])), 5, (0, 255, 0), -1)
 
     return True, tuple(l_center), tuple(r_center)
 
+
 def build_gaze_vector(left_xy, right_xy, frame_size):
+    
     #convert (x, y) in camera pixels to a gaze vector
     w, h = frame_size
     Lx, Ly = left_xy[0] / w, left_xy[1] / h
     Rx, Ry = right_xy[0] / w, right_xy[1] / h
     return np.array([Lx, Ly, Rx, Ry], dtype=np.float32)
 
-CAL_GRID = [(0.1,0.1),(0.5,0.1),(0.9,0.1),
-            (0.1,0.5),(0.5,0.5),(0.9,0.5),
-            (0.1,0.9),(0.5,0.9),(0.9,0.9)]
 
-def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec = 1.50, min_conf_frames = 20):
+CAL_GRID = [
+    (0.1, 0.1), (0.5, 0.1), (0.9, 0.1),
+    (0.1, 0.5), (0.5, 0.5), (0.9, 0.5),
+    (0.1, 0.9), (0.5, 0.9), (0.9, 0.9)
+]
+
+
+def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec=1.50, min_conf_frames=20):
     cv2.namedWindow("Calibration!", cv2.WINDOW_NORMAL)
     cv2.setWindowProperty("Calibration!", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
-    vectors = []     #list of averaged gaze vectors for each calibration point
-    targets = []     #list of corresponding screen coordinates per calibration point
+    vectors = []  #list of averaged gaze vectors for each calibration point
+    targets = []  #list of corresponding screen coordinates per calibration point
 
     for (nx, ny) in CAL_GRID:  #(nx, ny) are the normalized coordinates
-        pixelX = int(nx*screen_w)
-        pixelY = int(ny*screen_h)
+        pixelX = int(nx * screen_w)
+        pixelY = int(ny * screen_h)
         deltaTime = time.time()
         while time.time() - deltaTime < settle_sec:
-            _ = cap.read() #doesnt do anything with the frame, just reads it to keep camera active and prevent lag, called pumping the camera
+            _ = cap.read()  #doesn't do anything with the frame, just reads it to keep camera active
             canvas = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
             cv2.circle(canvas, (pixelX, pixelY), 16, (255, 255, 255), -1)
             cv2.circle(canvas, (pixelX, pixelY), 16, (0, 0, 0), 2)
             cv2.imshow("Calibration!", canvas)
-            if cv2.waitKey(1) & 0xFF == 27: #ESC key press aborts calibration
+            if cv2.waitKey(1) & 0xFF == 27:  # ESC key press aborts calibration
                 cv2.destroyWindow("Calibration")
-                raise SystemExit #aborts calibration
-        
+                raise SystemExit
+
         samples = []
         deltaTime = time.time()
         while time.time() - deltaTime < sample_sec:
@@ -118,17 +127,17 @@ def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec = 
             iris_ok, left_xy, right_xy = draw_iris_centers(frame, face_mesh)
             if not iris_ok:
                 continue
-            
-            gaze_vector = build_gaze_vector(left_xy, right_xy, (frame.shape[1], frame.shape[0]))
-            samples.append(gaze_vector) #build gaze vector and add them to samples
 
-        if len(samples) < min_conf_frames:   #require the minimum sample amount, if under the minimum sample count, then the point is skipped
+            gaze_vector = build_gaze_vector(left_xy, right_xy, (frame.shape[1], frame.shape[0]))
+            samples.append(gaze_vector)
+
+        if len(samples) < min_conf_frames:
             print("Only {}".format(len(samples)))
             continue
-        
+
         arr = np.stack(samples, axis=0)
-        f_avg = arr.mean(axis = 0)
-        
+        f_avg = arr.mean(axis=0)
+
         vectors.append(f_avg)
         targets.append([pixelX, pixelY])
 
@@ -136,59 +145,104 @@ def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec = 
 
     X = np.array(vectors, dtype=np.float32)
     Y = np.array(targets, dtype=np.float32)
-   
+
     svr_x = make_pipeline(
-    StandardScaler(),
-    SVR(kernel='rbf', C=1000, gamma='auto', epsilon=0.1) #makes the SVR "line" follow the datapoints closer
+        StandardScaler(),
+        SVR(kernel='rbf', C=200, gamma='auto', epsilon=0.2)
     )
     svr_y = make_pipeline(
         StandardScaler(),
-        SVR(kernel='rbf', C=1000, gamma='auto', epsilon=0.1)
+        SVR(kernel='rbf', C=200, gamma='auto', epsilon=0.2)
     )
     svr_x.fit(X, Y[:, 0])
     svr_y.fit(X, Y[:, 1])
-        #maps matrix of gaze vectors X to target matrix x and y values
 
     print("Calibration finished!")
     return svr_x, svr_y
 
+
+class DwellClick:
+    def __init__(self, dwell_time=0.6, radius_px=40, cooldown=0.8):
+        self.dwell_time = dwell_time
+        self.radius = radius_px
+        self.cooldown = cooldown
+        self.anchor = None
+        self.start_t = None
+        self.last_click_t = 0.0
+
+    def update(self, x, y, now):
+        if now - self.last_click_t < self.cooldown:
+            self.anchor = (x, y)
+            self.start_t = now
+            return False
+
+        if self.anchor is None:
+            self.anchor = (x, y)
+            self.start_t = now
+            return False
+
+        ax, ay = self.anchor
+        dist = ((x - ax) ** 2 + (y - ay) ** 2) ** 0.5 #distance formula!
+
+        if dist > self.radius:
+            self.anchor = (x, y)
+            self.start_t = now
+            return False
+
+        if (now - self.start_t) >= self.dwell_time:
+            self.last_click_t = now
+            self.anchor = (x, y)
+            self.start_t = now
+            return True
+
+        return False
+
+
 svr_x, svr_y = calibrate(cap, face_mesh, SCREEN_W, SCREEN_H)
+
+dwell = DwellClick(dwell_time=0.6, radius_px=60, cooldown=0.8)
+
+DEADZONE = 8.0  # pixels
+last_px, last_py = SCREEN_W / 2, SCREEN_H / 2
 
 while True:
     ret, frame = cap.read()
 
-    #If the frame was not read then break the loop
     if not ret:
         print("Failed to read frame.")
         break
 
-    #calculate FPS
     curr_t = time.time()
-    dt = curr_t-prev_t
-    fps = 1.0/dt
+    dt = curr_t - prev_t
+    fps = 1.0 / dt
 
     cv2.putText(frame, "FPS: {:.0f} ".format(fps), (10, 28),
-        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,255,255), 2)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
 
     iris_worked, lc, rc = draw_iris_centers(frame, face_mesh)
     if iris_worked:
-        f = build_gaze_vector(lc, rc, (frame.shape[1], frame.shape[0]))  # (w,h) of camera frame
+        f = build_gaze_vector(lc, rc, (frame.shape[1], frame.shape[0]))
         pred_x = float(svr_x.predict(f.reshape(1, -1))[0])
         pred_y = float(svr_y.predict(f.reshape(1, -1))[0])
-        cv2.putText(frame, "Gaze Map Prediction: ({:.0f},{:.0f})".format(pred_x, pred_y), (10, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,0), 2)
-        '''
-        #scale to pixel values
-        pred_x *= SCREEN_W
-        pred_y *= SCREEN_H'''
-        # clamp to screen bounds
+        cv2.putText(frame, "Gaze Map Prediction: ({:.0f},{:.0f})".format(pred_x, pred_y),
+                    (10, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+
         pred_x = max(0, min(SCREEN_W - 1, pred_x))
         pred_y = max(0, min(SCREEN_H - 1, pred_y))
-        auto.moveTo(pred_x, pred_y, duration=0)
+        dx = pred_x - last_px
+        dy = pred_y - last_py
+        if (dx * dx + dy * dy) ** 0.5 >= DEADZONE:
+            last_px, last_py = pred_x, pred_y
 
-    # Display the frame in a window with the FPS
+        auto.moveTo(last_px, last_py, duration=0)
+
+        now = time.time()
+        if dwell.update(last_px, last_py, now):
+            auto.click()
+
     cv2.imshow("Preview", frame)
-    
-    if cv2.waitKey(1) & 0xFF == 27:  # ESC key stops stream
+
+    if cv2.waitKey(1) & 0xFF == 27:
         break
 
     prev_t = curr_t
