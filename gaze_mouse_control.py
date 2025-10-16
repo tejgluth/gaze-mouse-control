@@ -93,7 +93,12 @@ CAL_GRID = [
 def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec=1.50, min_conf_frames=20):
     cv2.namedWindow("Calibration!", cv2.WINDOW_NORMAL)
     cv2.setWindowProperty("Calibration!", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-
+    intro = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
+    cv2.putText(intro, "Follow the white dots with your eyes closely.", (100, 200),
+                cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3)
+    cv2.imshow("Calibration!", intro)
+    cv2.waitKey(2500)  # show message for 2.5 seconds
+    
     vectors = []  #list of averaged gaze vectors for each calibration point
     targets = []  #list of corresponding screen coordinates per calibration point
 
@@ -218,6 +223,8 @@ while True:
 
     cv2.putText(frame, "FPS: {:.0f} ".format(fps), (10, 28),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+    cv2.putText(frame, "Move your eyes to move the mouse, and keep gaze steady to click", (100, 200),
+                cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3)
 
     iris_worked, lc, rc = draw_iris_centers(frame, face_mesh)
     if iris_worked:
