@@ -3,6 +3,12 @@ import time
 import numpy as np
 import mediapipe as mp
 from sklearn.svm import SVR
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+import pyautogui as auto
+
+auto.FAILSAFE = True   # moving mouse to top-left aborts (safety, I think it's the default setting but just in case)
+auto.PAUSE = 0         # no added delay on each call
 
 cap = cv2.VideoCapture(0)
 cap.set(cv2.CAP_PROP_FPS, 60)
@@ -13,6 +19,8 @@ if not cap.isOpened():
     print("Error: Could not open video stream.")
     exit()
 
+SCREEN_W, SCREEN_H = auto.size()
+
 cv2.namedWindow("Preview", cv2.WINDOW_NORMAL)
 cv2.resizeWindow("Preview", 960, 540)
 
@@ -21,7 +29,7 @@ inst_fps = 0.0
 fps = 0.0
 
 def draw_iris_centers(frame_bgr, face_mesh):
-    image_h, image_w = frame_bgr.shape[:2]
+    frame_h, frame_w = frame_bgr.shape[:2]
     #convert to rbg
     (b, g, r) = cv2.split(frame_bgr)
     frame_rgb = cv2.merge([r, g, b])
@@ -33,19 +41,19 @@ def draw_iris_centers(frame_bgr, face_mesh):
     #get landmarks for only first face
     lm = result.multi_face_landmarks[0].landmark
     
-    #select landmark idices for left and right irises
+    #select landmark indices for left and right irises
     r_index = [468, 469, 470, 471, 472]
     l_index = [473, 474, 475, 476, 477]
 
     #convert coordinates into pixel positions
     r_points = []
     for i in r_index:
-        r_points.append([lm[i].x * image_w, lm[i].y * image_h])
+        r_points.append([lm[i].x * frame_w, lm[i].y * frame_h])
     r_points = np.array(r_points, dtype=np.float32)
     #float32 is opencv standard
     l_points = []
     for i in l_index:
-        l_points.append([lm[i].x * image_w, lm[i].y * image_h])
+        l_points.append([lm[i].x * frame_w, lm[i].y * frame_h])
     l_points = np.array(l_points, dtype=np.float32)
 
 
@@ -73,7 +81,7 @@ CAL_GRID = [(0.1,0.1),(0.5,0.1),(0.9,0.1),
             (0.1,0.5),(0.5,0.5),(0.9,0.5),
             (0.1,0.9),(0.5,0.9),(0.9,0.9)]
 
-def calibrate(cap, face_mesh, screen_w, screen_h, min_sec=0.30, sample_sec = 0.60, min_conf_frames = 8):
+def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec = 1.50, min_conf_frames = 20):
     cv2.namedWindow("Calibration!", cv2.WINDOW_NORMAL)
     cv2.setWindowProperty("Calibration!", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
@@ -84,9 +92,9 @@ def calibrate(cap, face_mesh, screen_w, screen_h, min_sec=0.30, sample_sec = 0.6
         pixelX = int(nx*screen_w)
         pixelY = int(ny*screen_h)
         deltaTime = time.time()
-        while time.time() - deltaTime < min_sec:
+        while time.time() - deltaTime < settle_sec:
             _ = cap.read() #doesnt do anything with the frame, just reads it to keep camera active and prevent lag, called pumping the camera
-            canvas = np.zeros((screen_w, screen_h, 3), dtype=np.uint8)
+            canvas = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
             cv2.circle(canvas, (pixelX, pixelY), 16, (255, 255, 255), -1)
             cv2.circle(canvas, (pixelX, pixelY), 16, (0, 0, 0), 2)
             cv2.imshow("Calibration!", canvas)
@@ -101,7 +109,7 @@ def calibrate(cap, face_mesh, screen_w, screen_h, min_sec=0.30, sample_sec = 0.6
             if not isOk:
                 continue
 
-            canvas = np.zeros((screen_w, screen_h, 3), dtype=np.uint8)
+            canvas = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
             cv2.circle(canvas, (pixelX, pixelY), 16, (255, 255, 255), -1)
             cv2.circle(canvas, (pixelX, pixelY), 16, (0, 0, 0), 2)
             cv2.imshow("Calibration!", canvas)
@@ -114,9 +122,9 @@ def calibrate(cap, face_mesh, screen_w, screen_h, min_sec=0.30, sample_sec = 0.6
             gaze_vector = build_gaze_vector(left_xy, right_xy, (frame.shape[1], frame.shape[0]))
             samples.append(gaze_vector) #build gaze vector and add them to samples
 
-            if len(samples) < min_conf_frames:   #require the minimum sample amount, if under the minimum sample count, then the point is skipped
-                print("Only {}".format(len(samples)))
-                continue
+        if len(samples) < min_conf_frames:   #require the minimum sample amount, if under the minimum sample count, then the point is skipped
+            print("Only {}".format(len(samples)))
+            continue
         
         arr = np.stack(samples, axis=0)
         f_avg = arr.mean(axis = 0)
@@ -129,16 +137,21 @@ def calibrate(cap, face_mesh, screen_w, screen_h, min_sec=0.30, sample_sec = 0.6
     X = np.array(vectors, dtype=np.float32)
     Y = np.array(targets, dtype=np.float32)
    
-    svr_x = SVR(kernel='rbf', C=150, gamma='scale', epsilon=0.8) #fit curved line, C represents regularization strength so isnce its high it fits the data closer
-    svr_y = SVR(kernel='rbf', C=150, gamma='scale', epsilon=0.8) #gamma controls each data point's infleunce on the line, and scale automatically picks its value. And epsilon defines the width of the zone around the regression line, allowing small jitter in the eye gaze.
-    svr_x.fit(X, Y[:, 0]) 
+    svr_x = make_pipeline(
+    StandardScaler(),
+    SVR(kernel='rbf', C=1000, gamma='auto', epsilon=0.1) #makes the SVR "line" follow the datapoints closer
+    )
+    svr_y = make_pipeline(
+        StandardScaler(),
+        SVR(kernel='rbf', C=1000, gamma='auto', epsilon=0.1)
+    )
+    svr_x.fit(X, Y[:, 0])
     svr_y.fit(X, Y[:, 1])
-    #maps matrix of gaze vectors X to target matrix x and y values
+        #maps matrix of gaze vectors X to target matrix x and y values
 
     print("Calibration finished!")
     return svr_x, svr_y
 
-SCREEN_W, SCREEN_H = 1440, 900   #display resolution
 svr_x, svr_y = calibrate(cap, face_mesh, SCREEN_W, SCREEN_H)
 
 while True:
@@ -163,7 +176,14 @@ while True:
         pred_x = float(svr_x.predict(f.reshape(1, -1))[0])
         pred_y = float(svr_y.predict(f.reshape(1, -1))[0])
         cv2.putText(frame, "Gaze Map Prediction: ({:.0f},{:.0f})".format(pred_x, pred_y), (10, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,0), 2)
-
+        '''
+        #scale to pixel values
+        pred_x *= SCREEN_W
+        pred_y *= SCREEN_H'''
+        # clamp to screen bounds
+        pred_x = max(0, min(SCREEN_W - 1, pred_x))
+        pred_y = max(0, min(SCREEN_H - 1, pred_y))
+        auto.moveTo(pred_x, pred_y, duration=0)
 
     # Display the frame in a window with the FPS
     cv2.imshow("Preview", frame)
