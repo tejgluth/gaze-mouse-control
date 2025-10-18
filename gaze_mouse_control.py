@@ -8,10 +8,10 @@ from sklearn.preprocessing import StandardScaler
 import pyautogui as auto
 
 auto.FAILSAFE = True  # moving mouse to top-left aborts (safety, I think it's the default setting but just in case)
-auto.PAUSE = 0  # no added delay on each call
+auto.PAUSE = 0  # no added delay on each call so mouse quickly follows eye
 
 cap = cv2.VideoCapture(0)
-cap.set(cv2.CAP_PROP_FPS, 60)
+cap.set(cv2.CAP_PROP_FPS, 60) #sets fps
 mp_face = mp.solutions.face_mesh
 face_mesh = mp_face.FaceMesh(static_image_mode=False, max_num_faces=1, refine_landmarks=True)
 
@@ -19,7 +19,7 @@ if not cap.isOpened():
     print("Error: Could not open video stream.")
     exit()
 
-SCREEN_W, SCREEN_H = auto.size()
+SCREEN_W, SCREEN_H = auto.size() #gets screen size
 
 cv2.namedWindow("Preview", cv2.WINDOW_NORMAL)
 cv2.resizeWindow("Preview", 960, 540)
@@ -73,10 +73,10 @@ def draw_iris_centers(frame_bgr, face_mesh):
 
     return True, tuple(l_center), tuple(r_center)
 
-
+#its not a real 3d vector, it just takes positions of the iris in the camera and returns a list of the normalized iris positions
+#in the future I could try to create it from the position of the iris inside the eye using other landmarks around the eyelid
+#by using iris relation the the eye it would be more accurate during head movements, but the current model works decently for still heads
 def build_gaze_vector(left_xy, right_xy, frame_size):
-    
-    #convert (x, y) in camera pixels to a gaze vector
     w, h = frame_size
     Lx, Ly = left_xy[0] / w, left_xy[1] / h
     Rx, Ry = right_xy[0] / w, right_xy[1] / h
@@ -84,9 +84,9 @@ def build_gaze_vector(left_xy, right_xy, frame_size):
 
 
 CAL_GRID = [
-    (0.1, 0.1), (0.5, 0.1), (0.9, 0.1),
-    (0.1, 0.5), (0.5, 0.5), (0.9, 0.5),
-    (0.1, 0.9), (0.5, 0.9), (0.9, 0.9)
+    (0.1, 0.1), (0.45, 0.1), (0.9, 0.1),
+    (0.1, 0.45), (0.45, 0.45), (0.9, 0.45),
+    (0.1, 0.9), (0.45, 0.9), (0.9, 0.9)
 ]
 
 
@@ -114,7 +114,7 @@ def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec=1.
             cv2.imshow("Calibration!", canvas)
             if cv2.waitKey(1) & 0xFF == 27:  # ESC key press aborts calibration
                 cv2.destroyWindow("Calibration")
-                raise SystemExit
+                raise SystemExit #end programs execution
 
         samples = []
         deltaTime = time.time()
@@ -124,8 +124,8 @@ def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec=1.
                 continue
 
             canvas = np.zeros((screen_h, screen_w, 3), dtype=np.uint8)
-            cv2.circle(canvas, (pixelX, pixelY), 16, (255, 255, 255), -1)
-            cv2.circle(canvas, (pixelX, pixelY), 16, (0, 0, 0), 2)
+            cv2.circle(canvas, (pixelX, pixelY), 16, (255, 255, 255), -1) #draw circle
+            cv2.circle(canvas, (pixelX, pixelY), 16, (0, 0, 0), 2) #draw the outline
             cv2.imshow("Calibration!", canvas)
             cv2.waitKey(1)
 
@@ -148,24 +148,27 @@ def calibrate(cap, face_mesh, screen_w, screen_h, settle_sec=0.50, sample_sec=1.
 
     cv2.destroyWindow("Calibration!")
 
+    #create training data arrays
     X = np.array(vectors, dtype=np.float32)
     Y = np.array(targets, dtype=np.float32)
 
     svr_x = make_pipeline(
-        StandardScaler(),
-        SVR(kernel='rbf', C=200, gamma='auto', epsilon=0.2)
+        StandardScaler(), #normalizes input data and balances distribution (makes model less biased or distorted)
+        SVR(kernel='rbf', C=200, gamma='auto', epsilon=0.2) #nonlinear regression model with decently high C to fit training data closely
+        #also the auto controns influence of each training point and the epsilon allows small deviations in predictions to make the curve smooth
     )
     svr_y = make_pipeline(
         StandardScaler(),
         SVR(kernel='rbf', C=200, gamma='auto', epsilon=0.2)
     )
-    svr_x.fit(X, Y[:, 0])
-    svr_y.fit(X, Y[:, 1])
+    #makes two different models for horizontal and vertical mapping
+    svr_x.fit(X, Y[:, 0]) #the Y[:, 0] just takes all the X coordinates of the calibration dots
+    svr_y.fit(X, Y[:, 1]) #this second argument takes all the Y coordinates of the calibration dots
 
     print("Calibration finished!")
     return svr_x, svr_y
 
-
+#class to control the clicking
 class DwellClick:
     def __init__(self, dwell_time=0.6, radius_px=40, cooldown=0.8):
         self.dwell_time = dwell_time
@@ -176,11 +179,14 @@ class DwellClick:
         self.last_click_t = 0.0
 
     def update(self, x, y, now):
+        #x and y are current predicted gaze coordinates and now is the current time
         if now - self.last_click_t < self.cooldown:
             self.anchor = (x, y)
             self.start_t = now
             return False
+        #controls cooldown so user can't click for that period
 
+        #initializes anchor if it's first time going through the loop
         if self.anchor is None:
             self.anchor = (x, y)
             self.start_t = now
@@ -199,8 +205,11 @@ class DwellClick:
             self.anchor = (x, y)
             self.start_t = now
             return True
+        #check if dwell time passed to return true and mark a click
 
         return False
+        
+        #only returns True to trigger a click or False to not trigger one
 
 
 svr_x, svr_y = calibrate(cap, face_mesh, SCREEN_W, SCREEN_H)
@@ -208,7 +217,7 @@ svr_x, svr_y = calibrate(cap, face_mesh, SCREEN_W, SCREEN_H)
 dwell = DwellClick(dwell_time=0.6, radius_px=60, cooldown=0.8)
 
 DEADZONE = 8.0  # pixels
-last_px, last_py = SCREEN_W / 2, SCREEN_H / 2
+last_px, last_py = SCREEN_W / 2, SCREEN_H / 2 #positions at the start for placeholders
 
 while True:
     ret, frame = cap.read()
@@ -229,15 +238,17 @@ while True:
     iris_worked, lc, rc = draw_iris_centers(frame, face_mesh)
     if iris_worked:
         f = build_gaze_vector(lc, rc, (frame.shape[1], frame.shape[0]))
-        pred_x = float(svr_x.predict(f.reshape(1, -1))[0])
-        pred_y = float(svr_y.predict(f.reshape(1, -1))[0])
+        pred_x = float(svr_x.predict(f.reshape(1, -1))[0]) #changes shape bc predict function expects a 2D array
+        pred_y = float(svr_y.predict(f.reshape(1, -1))[0]) #[0] returns the value as a number, instead of the array with one element
         cv2.putText(frame, "Gaze Map Prediction: ({:.0f},{:.0f})".format(pred_x, pred_y),
                     (10, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
 
+        #first clamps coordinates so it doesnt go off screen and so it doesnt trigger the failsafe if not on purpose
         pred_x = max(0, min(SCREEN_W - 1, pred_x))
         pred_y = max(0, min(SCREEN_H - 1, pred_y))
-        dx = pred_x - last_px
+        dx = pred_x - last_px  #change in predicted gaze position
         dy = pred_y - last_py
+        #if change is within the distance of the deadzone, dont move the mouse to prevent super unstable mouse movement
         if (dx * dx + dy * dy) ** 0.5 >= DEADZONE:
             last_px, last_py = pred_x, pred_y
 
