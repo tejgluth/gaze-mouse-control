@@ -1,5 +1,21 @@
-[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/rgnQFwDS)
-# OpenCV-Project
+# Gaze Mouse Control
+
+Control a computer's mouse with your eyes using only a webcam. MediaPipe Face Mesh tracks both irises, a short calibration fits a scikit-learn SVR that maps gaze to screen coordinates, and pyautogui moves the cursor and clicks when your gaze dwells in one spot for 0.8 seconds.
+
+Built in October 2025 as the OpenCV project for my school's Honors AI and Computer Vision course.
+
+## Run it
+
+```sh
+python -m venv opencv_env
+source opencv_env/bin/activate
+pip install -r requirements.txt
+python gaze_mouse_control.py
+```
+
+Look at each calibration target when it appears. Press Esc to quit.
+
+## How it works
 
 ### Chapter 3 — Loading, Displaying, and Saving Images
 - **Functions used:** `cv2.namedWindow`, `cv2.imshow`, `cv2.waitKey`, `cv2.resizeWindow`
