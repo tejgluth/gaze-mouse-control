@@ -1,19 +1,33 @@
 # Gaze Mouse Control
 
-Control a computer's mouse with your eyes using only a webcam. MediaPipe Face Mesh tracks both irises, a short calibration fits a scikit-learn SVR that maps gaze to screen coordinates, and pyautogui moves the cursor and clicks when your gaze dwells in one spot for 0.8 seconds.
+Control a computer's mouse with your eyes using only a webcam. OpenCV and MediaPipe Face Mesh track both irises, a short calibration fits an SVR regression (scikit-learn) that maps gaze to screen coordinates, and pyautogui moves the cursor and clicks when your gaze dwells in one spot for 0.6 seconds.
 
 Built in October 2025 as the OpenCV project for my school's Honors AI and Computer Vision course.
 
+**This project is finished. Work now continues in [EyeCom](https://github.com/tejgluth/EyeCom)**, low-cost AR glasses that let people with ALS type and communicate with their eyes.
+
 ## Run it
 
+You need a webcam and Python 3.9 to 3.12. Newer Python versions won't work, because the project uses MediaPipe's `mp.solutions` API, which was removed after the pinned 0.10.21 release.
+
 ```sh
-python -m venv opencv_env
+python3.12 -m venv opencv_env
 source opencv_env/bin/activate
 pip install -r requirements.txt
 python gaze_mouse_control.py
 ```
 
-Look at each calibration target when it appears. Press Esc to quit.
+On macOS, allow your terminal app under both **Camera** and **Accessibility** in System Settings → Privacy & Security. Without Accessibility the cursor won't move or click. Restart the terminal after changing either one.
+
+1. Look at each of the 9 white dots until the next one appears. This takes about 20 seconds.
+2. Look around to move the cursor. Hold your gaze in one spot for 0.6 seconds to click.
+3. To quit, press Esc with the preview window focused, or push the mouse into any corner of the screen.
+
+## Limitations
+
+- Keep your head still after calibrating. The mapping uses where your irises are in the camera frame, not where they are within your eyes, so moving your head shifts the cursor. If it drifts, restart to recalibrate.
+- Clicks are real. Close anything you don't want clicked before you start.
+- It works best with even lighting on your face and the camera at eye level.
 
 ## How it works
 
@@ -35,8 +49,8 @@ Look at each calibration target when it appears. Press Esc to quit.
 
 ### Substitution 2 — Scikit-learn SVR Regression
 - **Functions used:** `make_pipeline(StandardScaler(), SVR(...))`, `.fit()`, `.predict()`
--  Maps gaze vectors (`[Lx, Ly, Rx, Ry]`) to calibrated screen coordinates. Incorporates SVR regression to achieve "smoother" gaze-to-screen mapping. The C and epsilon values were altered to make the regression fit the data while still having a margin around it to make the mapping smoother. The rbf model was since the mapping function isn't a linear relationship. 
+-  Maps gaze vectors (`[Lx, Ly, Rx, Ry]`) to calibrated screen coordinates. Incorporates SVR regression to achieve "smoother" gaze-to-screen mapping. The C, gamma and epsilon values were altered to make the regression fit the data while still having a margin around it to make the mapping smoother. The rbf kernel was used since the mapping function isn't a linear relationship. 
 
 ### Substitution 3 — Pyautogui Mouse Control
 - **Functions used:** `click()`, `moveTo()`, `size()`
--  Controls the mouse position relative to the gaze mapping and clicks when the mouse stays in the same radius for 0.8 seconds, also the size() function was used to find the size of the computer screen the code is run on
+-  Controls the mouse position relative to the gaze mapping and clicks when the mouse stays in the same radius for 0.6 seconds, also the size() function was used to find the size of the computer screen the code is run on
